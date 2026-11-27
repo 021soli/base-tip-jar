@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Base Tip Jar</title>
+<script src="https://cdn.jsdelivr.net/npm/ethers@6.13.4/dist/ethers.umd.min.js"></script>
+<style>
+  :root { --bg:#0b1020; --panel:#121935; --line:#243056; --text:#e8ecfa; --muted:#8f9bc2;
+          --blue:#0052ff; --blue-hover:#2a6dff; --ok:#3ddc97; --err:#ff6b6b; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; padding:24px 16px; background:var(--bg); color:var(--text);
+         font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; display:flex; justify-content:center; }
+  main { width:100%; max-width:640px; }
+  h1 { font-size:1.5rem; margin:0 0 4px; }
+  h2 { font-size:1rem; margin:0 0 12px; }
+  .sub { color:var(--muted); font-size:.9rem; margin:0 0 20px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:20px; margin-bottom:16px; }
+  button { font:inherit; cursor:pointer; }
+  button:focus-visible, textarea:focus-visible, input:focus-visible { outline:2px solid var(--blue-hover); outline-offset:2px; }
+  .primary { background:var(--blue); color:#fff; border:0; border-radius:12px; padding:12px 16px; width:100%; }
+  .primary:hover:not(:disabled) { background:var(--blue-hover); }
+  .primary:disabled { opacity:.5; cursor:not-allowed; }
+  .link { background:none; border:0; color:var(--muted); text-decoration:underline; padding:0; font-size:.85rem; }
+  .wallet { display:flex; align-items:center; gap:12px; width:100%; padding:12px 14px; margin-bottom:8px; background:transparent;
+            color:var(--text); border:1px solid var(--line); border-radius:12px; text-align:left; }
+  .wallet:hover { border-color:var(--blue-hover); }
+  .wallet img { width:28px; height:28px; border-radius:6px; }
+  .stats { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; }
+  .stat .label { color:var(--muted); font-size:.8rem; }
+  .stat .val { font-size:1.2rem; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+  .presets { display:flex; gap:8px; margin-bottom:12px; flex-wrap:wrap; }
+  .preset { flex:1; min-width:80px; padding:10px; background:transparent; color:var(--text); border:1px solid var(--line); border-radius:12px; }
+  .preset:hover, .preset[aria-pressed="true"] { border-color:var(--blue-hover); background:rgba(0,82,255,.12); }
+  label { display:block; color:var(--muted); font-size:.85rem; margin-bottom:6px; }
+  input[type=text], textarea { width:100%; padding:12px; background:var(--bg); color:var(--text); border:1px solid var(--line);
+         border-radius:12px; font:inherit; margin-bottom:12px; }
+  textarea { min-height:72px; resize:vertical; margin-bottom:6px; }
+  .row { display:flex; justify-content:space-between; gap:12px; align-items:center; color:var(--muted); font-size:.85rem; margin-bottom:12px; }
+  .over { color:var(--err); }
+  #status { min-height:1.5em; margin:12px 0 0; font-size:.9rem; color:var(--muted); }
+  #status.error { color:var(--err); } #status.ok { color:var(--ok); }
+  #status a { color:inherit; }
+  .tip { border-top:1px solid var(--line); padding:14px 0; }
+  .tip:first-child { border-top:0; padding-top:0; }
+  .tip .amt { font-weight:600; }
+  .tip p { margin:4px 0 0; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .meta { color:var(--muted); font-size:.8rem; }
+  .meta a { color:var(--muted); }
+  .notice { border:1px solid var(--err); border-radius:12px; padding:12px 14px; margin-bottom:16px; font-size:.9rem; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Base Tip Jar</h1>
+  <p class="sub">Send a tip in ETH on <span id="netName">Base</span>, with an optional note. Tips go to a smart contract that only the owner can withdraw from.</p>
+
+  <div id="setup" class="notice" hidden>
+    Set <code>CONTRACT_ADDRESS</code> (and <code>START_BLOCK</code>) at the top of this file's script to your deployed TipJar.
+  </div>
+
+  <section class="card" aria-label="Jar totals">
+    <div class="stats">
+      <div class="stat"><div class="label">Total tipped</div><div class="val" id="sTotal">–</div></div>
+      <div class="stat"><div class="label">Tips</div><div class="val" id="sCount">–</div></div>
+      <div class="stat"><div class="label">In the jar now</div><div class="val" id="sBalance">–</div></div>
+    </div>
+  </section>
+
+  <section class="card" aria-label="Send a tip">
+    <h2>Send a tip</h2>
+    <div id="picker">
+      <div id="wallets"></div>
+      <p id="noWallets" class="sub" hidden>No wallet found. Install MetaMask, Coinbase Wallet or Rabby and reload.</p>
+    </div>
+    <div id="form" hidden>
+      <div class="row"><span>Tipping as <strong id="who"></strong></span><button id="disconnect" class="link">Disconnect</button></div>
+      <div class="presets" id="presets" role="group" aria-label="Amount presets"></div>
+      <label for="amount">Amount (ETH)</label>
+      <input id="amount" type="text" inputmode="decimal" autocomplete="off" placeholder="0.005">
+      <label for="note">Note (optional)</label>
+      <textarea id="note" placeholder="Thanks for the great work!"></textarea>
+      <div class="row"><span id="count">0 / 100 bytes</span><span id="minHint"></span></div>
+      <button id="send" class="primary" disabled>Send tip</button>
+    </div>
+    <p id="status" role="status"></p>
+  </section>
+
+  <section id="ownerCard" class="card" hidden aria-label="Owner tools">
+    <h2>Owner</h2>
+    <p class="sub">You are the owner of this jar. Withdraw sends everything in it to your wallet.</p>
+    <button id="withdraw" class="primary">Withdraw</button>
+  </section>
+
+  <section class="card" aria-label="Recent tips">
+    <h2>Recent tips</h2>
+    <div id="tips"><p class="sub">Loading…</p></div>
+    <p id="tipsNote" class="meta"></p>
+  </section>
+</main>
+
+<script>
+// ---------------- Configuration ----------------
+const CONTRACT_ADDRESS = '0x0000000000000000000000000000000000000000'; // paste your deployed address
+const START_BLOCK = 0;                 // block where the jar was deployed (the deploy script prints it)
+const NETWORK = 'baseSepolia';         // 'baseSepolia' or 'base'
+const BUILDER_CODE = '';               // optional, e.g. 'bc_xxxxxxxx'
+const PRESETS = ['0.001', '0.005', '0.01'];
+const SHOW_TIPS = 10;
+const LOG_CHUNK = 9000;                // blocks per log query (public RPCs limit the range)
+const MAX_CHUNKS = 30;                 // how far back to look for recent tips
+const MAX_NOTE_BYTES = 100;
+
+const NETWORKS = {
+  base: { chainId: '0x2105', chainName: 'Base', nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+          rpcUrls: ['https://mainnet.base.org'], blockExplorerUrls: ['https://basescan.org'] },
+  baseSepolia: { chainId: '0x14a34', chainName: 'Base Sepolia', nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+          rpcUrls: ['https://sepolia.base.org'], blockExplorerUrls: ['https://sepolia.basescan.org'] }
+};
+const CHAIN = NETWORKS[NETWORK];
+const ABI = [
+  'function tip(string note) payable',
+  'function withdraw()',
+  'function stats() view returns (uint256 total, uint256 count, uint256 balance)',
+  'function minTip() view returns (uint256)',
+  'function owner() view returns (address)',
+  'event Tipped(address indexed from, uint256 amount, string note)',
+  'error TipTooSmall(uint256 sent, uint256 min)',
+  'error NoteTooLong(uint256 length, uint256 max)',
+  'error NothingToWithdraw()',
+  'error OwnableUnauthorizedAccount(address account)'
+];
+
+// ---------------- Helpers ----------------
+const $ = (id) => document.getElementById(id);
+const iface = new ethers.Interface(ABI);
+const readProvider = new ethers.JsonRpcProvider(CHAIN.rpcUrls[0], Number(CHAIN.chainId), { staticNetwork: true });
+const reader = new ethers.Contract(CONTRACT_ADDRESS, ABI, readProvider);
+const isConfigured = CONTRACT_ADDRESS !== '0x0000000000000000000000000000000000000000';
+const short = (a) => a.slice(0, 6) + '…' + a.slice(-4);
+const byteLength = (s) => new TextEncoder().encode(s).length;
+const fmtEth = (wei) => { const n = Number(ethers.formatEther(wei)); return (n === 0 ? '0' : n < 0.0001 ? n.toExponential(2) : parseFloat(n.toFixed(5)).toString()) + ' ETH'; };
+let minTip = 0n;
+
+function setStatus(text, kind = '', txHash = null) {
+  const el = $('status');
+  el.textContent = text; el.className = kind;
+  if (txHash) {
+    const a = document.createElement('a');
+    a.href = CHAIN.blockExplorerUrls[0] + '/tx/' + txHash; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    a.textContent = 'View transaction'; el.append(' ', a);
+  }
+}
+
+// Base Builder Code (ERC-8021) suffix. Leave BUILDER_CODE empty to skip it.
+function withAttribution(data) {
+  if (!BUILDER_CODE) return data;
+  const hex = (n) => n.toString(16).padStart(2, '0');
+  const code = Array.from(BUILDER_CODE, (c) => hex(c.charCodeAt(0))).join('');
+  return data + code + hex(BUILDER_CODE.length) + '00' + '8021'.repeat(8);
+}
+
+function describeError(err) {
+  if (err && (err.code === 4001 || err.code === 'ACTION_REJECTED')) return 'You rejected the request in your wallet.';
+  if (err && err.code === -32002) return 'A request is already open in your wallet.';
+  if (err && /insufficient funds/i.test(err.message || '')) return 'Not enough ETH in your wallet for this tip plus gas.';
+  return (err && err.message) ? err.message.slice(0, 200) : 'Something went wrong. See the console.';
+}
+
+function describeRevert(err) {
+  let parsed = null;
+  try { if (err && err.data) parsed = iface.parseError(err.data); } catch {}
+  if (!parsed) return null;
+  switch (parsed.name) {
+    case 'TipTooSmall': return `That tip is too small. The minimum is ${fmtEth(parsed.args[1])}.`;
+    case 'NoteTooLong': return `Your note is too long (${parsed.args[0]} of ${parsed.args[1]} bytes).`;
+    case 'NothingToWithdraw': return 'The jar is empty, so there is nothing to withdraw.';
+    case 'OwnableUnauthorizedAccount': return 'Only the owner can do that.';
+    default: return null;
+  }
+}
+
+// ---------------- Reading ----------------
+async function loadStats() {
+  if (!isConfigured) return;
+  try {
+    const [total, count, balance] = await reader.stats();
+    $('sTotal').textContent = fmtEth(total);
+    $('sCount').textContent = count.toString();
+    $('sBalance').textContent = fmtEth(balance);
+    minTip = await reader.minTip();
+    $('minHint').textContent = 'Minimum: ' + fmtEth(minTip);
+  } catch (err) { console.error(err); }
+}
+
+async function loadTips() {
+  const list = $('tips'); const note = $('tipsNote');
+  if (!isConfigured) { list.replaceChildren(); return; }
+  try {
+    const latest = await readProvider.getBlockNumber();
+    const found = [];
+    let to = latest, chunks = 0;
+    while (chunks < MAX_CHUNKS && to >= START_BLOCK && found.length < SHOW_TIPS) {
+      const from = Math.max(START_BLOCK, to - LOG_CHUNK + 1);
+      const logs = await reader.queryFilter(reader.filters.Tipped(), from, to);
+      found.push(...logs.reverse());
+      to = from - 1; chunks++;
+    }
+    const shown = found.slice(0, SHOW_TIPS);
+    list.replaceChildren();
+    if (!shown.length) {
+      const p = document.createElement('p'); p.className = 'sub'; p.textContent = 'No tips yet. Be the first.'; list.appendChild(p);
+    }
+    for (const log of shown) {
+      const block = await readProvider.getBlock(log.blockNumber);
+      const div = document.createElement('div'); div.className = 'tip';
+      const amt = document.createElement('div'); amt.className = 'amt'; amt.textContent = fmtEth(log.args.amount);
+      div.appendChild(amt);
+      if (log.args.note) { const p = document.createElement('p'); p.textContent = log.args.note; div.appendChild(p); } // textContent: notes are untrusted
+      const meta = document.createElement('div'); meta.className = 'meta';
+      const a = document.createElement('a');
+      a.href = CHAIN.blockExplorerUrls[0] + '/address/' + log.args.from; a.target = '_blank'; a.rel = 'noopener noreferrer';
+      a.textContent = short(log.args.from);
+      meta.append(a, ' · ' + new Date(block.timestamp * 1000).toLocaleString());
+      div.appendChild(meta); list.appendChild(div);
+    }
+    note.textContent = (to >= START_BLOCK && shown.length < SHOW_TIPS) ? `Searched the last ${chunks * LOG_CHUNK} blocks. Older tips are on the explorer.` : '';
+  } catch (err) {
+    console.error(err);
+    list.textContent = 'Could not load tips. Check CONTRACT_ADDRESS, START_BLOCK and your network.';
+  }
+}
+
+// ---------------- Wallet ----------------
+const wallets = new Map();
+let active = null, account = null;
+
+window.addEventListener('eip6963:announceProvider', (e) => {
+  const { info, provider } = e.detail;
+  if (!wallets.has(info.uuid)) { wallets.set(info.uuid, { info, provider }); renderWallets(); }
+});
+window.dispatchEvent(new Event('eip6963:requestProvider'));
+setTimeout(() => {
+  if (!wallets.size && window.ethereum) wallets.set('injected', { info: { uuid: 'injected', name: 'Browser wallet', icon: '' }, provider: window.ethereum });
+  renderWallets();
+}, 300);
+
+function renderWallets() {
+  const box = $('wallets'); box.replaceChildren();
+  $('noWallets').hidden = wallets.size > 0;
+  for (const [uuid, { info }] of wallets) {
+    const b = document.createElement('button'); b.className = 'wallet'; b.type = 'button';
+    if (typeof info.icon === 'string' && info.icon.startsWith('data:image/')) { const i = document.createElement('img'); i.src = info.icon; i.alt = ''; b.appendChild(i); }
+    const s = document.createElement('span'); s.textContent = info.name; b.appendChild(s);
+    b.addEventListener('click', () => connect(uuid)); box.appendChild(b);
+  }
+}
+
+async function ensureChain() {
+  const current = await active.request({ method: 'eth_chainId' });
+  if (current === CHAIN.chainId) return;
+  try {
+    await active.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: CHAIN.chainId }] });
+  } catch (err) {
+    if (err && err.code === 4902) await active.request({ method: 'wallet_addEthereumChain', params: [CHAIN] });
+    else throw err;
+  }
+}
+
+async function showOwnerCard() {
+  try {
+    const owner = await reader.owner();
+    $('ownerCard').hidden = !(account && owner.toLowerCase() === account.toLowerCase());
+  } catch { $('ownerCard').hidden = true; }
+}
+
+async function setAccount(addr) {
+  account = addr; $('who').textContent = short(addr); updateSend(); showOwnerCard();
+}
+
+async function connect(uuid) {
+  try {
+    setStatus('Waiting for your wallet…');
+    const entry = wallets.get(uuid);
+    const accounts = await entry.provider.request({ method: 'eth_requestAccounts' });
+    active = entry.provider;
+    active.on?.('accountsChanged', (a) => { if (!a.length) disconnect(); else setAccount(a[0]); });
+    $('picker').hidden = true; $('form').hidden = false;
+    setStatus('');
+    await setAccount(accounts[0]);
+  } catch (err) { console.error(err); setStatus(describeError(err), 'error'); }
+}
+
+function disconnect() {
+  active = account = null;
+  $('form').hidden = true; $('picker').hidden = false; $('ownerCard').hidden = true; setStatus('');
+}
+
+// ---------------- Sending ----------------
+function parseAmount() {
+  const text = $('amount').value.trim();
+  if (!text) return null;
+  try { const v = ethers.parseEther(text); return v > 0n ? v : null; } catch { return null; }
+}
+
+function updateSend() {
+  const n = byteLength($('note').value);
+  $('count').textContent = `${n} / ${MAX_NOTE_BYTES} bytes`;
+  $('count').className = n > MAX_NOTE_BYTES ? 'over' : '';
+  $('send').disabled = !isConfigured || !account || parseAmount() === null || n > MAX_NOTE_BYTES;
+  for (const b of document.querySelectorAll('.preset')) b.setAttribute('aria-pressed', String($('amount').value.trim() === b.dataset.amount));
+}
+
+async function waitForReceipt(hash) {
+  for (let i = 0; i < 60; i++) {
+    const r = await active.request({ method: 'eth_getTransactionReceipt', params: [hash] });
+    if (r) return r;
+    await new Promise((res) => setTimeout(res, 1500));
+  }
+  throw new Error('Timed out waiting for confirmation. Check your wallet or the explorer.');
+}
+
+// Sends a transaction after a dry run, so a revert shows a clear message.
+async function sendContractTx(data, value) {
+  await ensureChain();
+  data = withAttribution(data);
+  try { await readProvider.call({ from: account, to: CONTRACT_ADDRESS, data, value }); }
+  catch (err) { const friendly = describeRevert(err); if (friendly) { setStatus(friendly, 'error'); return null; } throw err; }
+
+  setStatus('Confirm in your wallet…');
+  const hash = await active.request({ method: 'eth_sendTransaction',
+    params: [{ from: account, to: CONTRACT_ADDRESS, data, value: '0x' + value.toString(16) }] });
+  setStatus('Waiting for confirmation…');
+  const receipt = await waitForReceipt(hash);
+  if (receipt.status !== '0x1') throw new Error('Transaction failed onchain.');
+  return hash;
+}
+
+async function sendTip() {
+  const value = parseAmount();
+  $('send').disabled = true;
+  try {
+    const hash = await sendContractTx(iface.encodeFunctionData('tip', [$('note').value]), value);
+    if (!hash) return;
+    $('note').value = ''; $('amount').value = '';
+    setStatus('Thank you! Your tip was sent.', 'ok', hash);
+    await Promise.all([loadStats(), loadTips()]);
+  } catch (err) { console.error(err); setStatus(describeError(err), 'error'); }
+  finally { updateSend(); }
+}
+
+async function withdraw() {
+  $('withdraw').disabled = true;
+  try {
+    const hash = await sendContractTx(iface.encodeFunctionData('withdraw', []), 0n);
+    if (!hash) return;
+    setStatus('Withdrawn to your wallet.', 'ok', hash);
+    await loadStats();
+  } catch (err) { console.error(err); setStatus(describeError(err), 'error'); }
+  finally { $('withdraw').disabled = false; }
+}
+
+// ---------------- Start ----------------
+$('netName').textContent = CHAIN.chainName;
+$('setup').hidden = isConfigured;
+for (const amt of PRESETS) {
+  const b = document.createElement('button'); b.type = 'button'; b.className = 'preset'; b.dataset.amount = amt;
+  b.textContent = amt + ' ETH'; b.addEventListener('click', () => { $('amount').value = amt; updateSend(); });
+  $('presets').appendChild(b);
+}
+$('amount').addEventListener('input', updateSend);
+$('note').addEventListener('input', updateSend);
+$('send').addEventListener('click', sendTip);
+$('withdraw').addEventListener('click', withdraw);
+$('disconnect').addEventListener('click', disconnect);
+loadStats(); loadTips();
+</script>
+</body>
+</html>
